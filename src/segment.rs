@@ -11,6 +11,26 @@ pub struct Segment {
     pub samples: Vec<i16>,
 }
 
+fn make_segment(
+    start_offset: f64,
+    end_offset: f64,
+    sample_rate: u32,
+    samples_len: usize,
+    padded_samples: &[i16],
+) -> Segment {
+    let start = start_offset / sample_rate as f64;
+    let end = end_offset / sample_rate as f64;
+
+    let start_idx = (start * sample_rate as f64).min((samples_len - 1) as f64) as usize;
+    let end_idx = (end * sample_rate as f64).min(samples_len as f64) as usize;
+
+    Segment {
+        start,
+        end,
+        samples: padded_samples[start_idx..end_idx].to_vec(),
+    }
+}
+
 fn find_max_index(row: ArrayBase<ViewRepr<&f32>, IxDyn>) -> Result<usize> {
     let (max_index, _) = row
         .iter()
@@ -102,55 +122,29 @@ pub fn get_segments<P: AsRef<Path>>(
                             is_speeching = true;
                         }
                     } else if is_speeching {
-                        let start = start_offset / sample_rate as f64;
-                        let end = offset as f64 / sample_rate as f64;
-
-                        let start_f64 = start * (sample_rate as f64);
-                        let end_f64 = end * (sample_rate as f64);
-
-                        // Ensure indices are within bounds
-                        let start_idx = start_f64.min((samples.len() - 1) as f64) as usize;
-                        let end_idx = end_f64.min(samples.len() as f64) as usize;
-
-                        let segment_samples = &padded_samples[start_idx..end_idx];
-
                         is_speeching = false;
-
-                        let segment = Segment {
-                            start,
-                            end,
-                            samples: segment_samples.to_vec(),
-                        };
-                        segments_queue.push_back(segment);
+                        segments_queue.push_back(make_segment(
+                            start_offset,
+                            offset as f64,
+                            sample_rate,
+                            samples.len(),
+                            &padded_samples,
+                        ));
                     }
                     offset += frame_size;
                 }
             }
-        }
-
-        // Flush trailing speech that extends to end-of-audio
-        if is_speeching {
-            let start = start_offset / sample_rate as f64;
-            let end = offset as f64 / sample_rate as f64;
-
-            let start_f64 = start * (sample_rate as f64);
-            let end_f64 = end * (sample_rate as f64);
-
-            let start_idx = start_f64.min((samples.len() - 1) as f64) as usize;
-            let end_idx = end_f64.min(samples.len() as f64) as usize;
-
-            let segment_samples = &padded_samples[start_idx..end_idx];
-
+        } else if is_speeching {
+            // Flush trailing speech that extends to end-of-audio
             is_speeching = false;
-
-            let segment = Segment {
-                start,
-                end,
-                samples: segment_samples.to_vec(),
-            };
-            segments_queue.push_back(segment);
+            segments_queue.push_back(make_segment(
+                start_offset,
+                offset as f64,
+                sample_rate,
+                samples.len(),
+                &padded_samples,
+            ));
         }
-
         segments_queue.pop_front().map(Ok)
     }))
 }
